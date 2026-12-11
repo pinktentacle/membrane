@@ -27,6 +27,16 @@ local Skin = include("lib/skin")
 local Kac = include("lib/kac")
 local Tone = include("lib/tone")
 local View = include("lib/view")
+local Splash = include("lib/splash")
+local splash_t0 = nil      -- the opening plays until splash_t0 + Splash.DUR, or a key
+
+local function splashing()
+  return splash_t0 ~= nil and util.time() < splash_t0 + Splash.DUR
+end
+local function skip_splash()
+  if splashing() then splash_t0 = nil; return true end
+  return false
+end
 
 local g = grid.connect()
 local m_in
@@ -521,6 +531,11 @@ local function draw_kac(now)
 end
 
 function redraw()
+  if splashing() then
+    Splash.draw(util.time() - splash_t0)
+    screen.update()
+    return
+  end
   screen.clear()
   screen.aa(0)
   screen.font_face(1)
@@ -537,7 +552,17 @@ end
 local function grid_redraw()
   if not g or not g.device then return end
   g:all(0)
-  if page == 1 then
+  if splashing() then
+    -- the opening: the same two modes ringing, fading out with it
+    local t = util.time() - splash_t0
+    local f = util.clamp(Splash.DUR - t, 0, 1)
+    for y = 1, 8 do
+      for x = 1, 16 do
+        local u = math.abs(Splash.skin((x - 0.5) / 16, (y - 0.5) / 8, t))
+        g:led(x, y, math.floor((1 + 6 * u) * f))
+      end
+    end
+  elseif page == 1 then
     for y = 1, 8 do
       for x = 1, 16 do
         local i = (y - 1) * 16 + x
@@ -569,6 +594,9 @@ end
 
 local function grid_key(x, y, z)
   if x > 16 or y > 8 then return end
+  -- a press that ends the opening does nothing else; its release finds
+  -- nothing held
+  if z == 1 and skip_splash() then return end
   local key = x .. "," .. y
   if z == 1 then
     if page == 1 then
@@ -645,6 +673,7 @@ local function material_name(v)
 end
 
 function enc(n, d)
+  if skip_splash() then return end
   if n == 1 then
     set_page(util.clamp(page + (d > 0 and 1 or -1), 1, #PAGES))
   elseif n == 2 then
@@ -678,6 +707,9 @@ function key(n, z)
     k1 = z == 1
     return
   end
+  -- a press that ends the opening does nothing else (K3's release then
+  -- has no roll to stop)
+  if z == 1 and skip_splash() then return end
   if page == 2 then
     if z == 1 then strike_kac(n == 2 and 1 or 2, nil, 0.7) end
     return
@@ -771,7 +803,8 @@ end
 -- the skin
 local function life()
   while true do
-    clock.sleep(1 / 20)
+    -- faster while the opening plays, so that it moves smoothly
+    clock.sleep(splashing() and 1 / 30 or 1 / 20)
     local ok, err = pcall(tick)
     if not ok then print("membrane: " .. tostring(err)) end
   end
@@ -801,9 +834,11 @@ function init()
   g.key = grid_key
   last_t = util.time()
   ready = true
+  -- the opening starts once Kac's drums are built, so it plays whole
+  splash_t0 = util.time()
   start_solve()
   clock.run(life)
-  say("strike the skin", 2.5)
+  say("strike the skin", Splash.DUR + 2.5)
 end
 
 function cleanup()
